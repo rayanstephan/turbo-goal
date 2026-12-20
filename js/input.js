@@ -25,6 +25,14 @@ export const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'S
 
 const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ? { ...d, ...v } : JSON.parse(JSON.stringify(d)); } catch { return JSON.parse(JSON.stringify(d)); } };
 export const binds = { keys: load('tg-keys', DEFAULT_KEYS), pad: load('tg-pad', DEFAULT_PAD) };
+// Clean up any old saved bindings where one key or button was given to two actions.
+(function dedupe() {
+  const seenK = new Set(), seenP = new Set();
+  for (const [act] of ACTIONS) {
+    binds.keys[act] = (binds.keys[act] || ['', '']).map(c => { if (!c || seenK.has(c)) return ''; seenK.add(c); return c; });
+    const pb = binds.pad[act]; if (pb >= 0) { if (seenP.has(pb)) binds.pad[act] = -1; else seenP.add(pb); }
+  }
+})();
 export function saveBinds() { try { localStorage.setItem('tg-keys', JSON.stringify(binds.keys)); localStorage.setItem('tg-pad', JSON.stringify(binds.pad)); } catch { } rebuild(); }
 export function resetBinds() { binds.keys = JSON.parse(JSON.stringify(DEFAULT_KEYS)); binds.pad = { ...DEFAULT_PAD }; saveBinds(); }
 

@@ -406,8 +406,15 @@ function setupOverlays() {
     b.classList.add('wait'); b.textContent = b.dataset.pad != null ? 'Press a button' : 'Press a key';
     const a = b.dataset.a;
     setTimeout(() => captureNext(r => {
-      if (b.dataset.pad != null) { if (r.kind === 'pad') binds.pad[a] = r.button; else if (r.code === 'Backspace' || r.code === 'Delete') binds.pad[a] = -1; }
-      else if (r.kind === 'key' && r.code) { const slot = +b.dataset.slot; binds.keys[a][slot] = (r.code === 'Backspace' || r.code === 'Delete') ? '' : r.code; }
+      // a key or button belongs to one action only: picking it here removes it everywhere else
+      if (b.dataset.pad != null) {
+        if (r.kind === 'pad') { for (const k in binds.pad) if (binds.pad[k] === r.button) binds.pad[k] = -1; binds.pad[a] = r.button; }
+        else if (r.code === 'Backspace' || r.code === 'Delete') binds.pad[a] = -1;
+      } else if (r.kind === 'key' && r.code) {
+        const slot = +b.dataset.slot;
+        if (r.code === 'Backspace' || r.code === 'Delete') binds.keys[a][slot] = '';
+        else { for (const k in binds.keys) binds.keys[k] = binds.keys[k].map(c => c === r.code ? '' : c); binds.keys[a][slot] = r.code; }
+      }
       saveBinds(); renderBinds();
     }), 50);
   });
