@@ -137,3 +137,5 @@ select option{background:#13224a}
 .practice-note{background:rgba(255,122,26,.15);border:1px solid rgba(255,122,26,.4);border-radius:12px;padding:10px;color:var(--ink);font-size:14px}
 .row-btns .gfx{color:var(--mute);font-weight:600;font-size:14px}
 .row-btns .gfx select{padding:8px 10px}
+
+.credits{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:11px;opacity:.45;margin:0;pointer-events:none}

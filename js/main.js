@@ -5,7 +5,7 @@ import { GameView, carColor, QUALITY } from './render.js';
 import { Sim, emptyInput } from './sim.js';
 import { makeArena, makeTrack, STADIUMS, TRACKS } from './worlddef.js';
 import { VEHICLES, ITEMS, TEAM_COLORS, TEAM_NAMES } from './vstats.js';
-import { buildVehicle, VEHICLE_ORDER } from './vehicles.js';
+import { buildVehicle, VEHICLE_ORDER, loadVehicleModels } from './vehicles.js';
 import { readInput, setGameInput, onInput, ACTIONS, binds, saveBinds, resetBinds, keyLabel, captureNext, pollPadForCapture, PAD_NAMES, pollPadMenus } from './input.js';
 import { HostNet, ClientNet, randomCode } from './net.js';
 import { initAudio, setVolume } from './audio.js';
@@ -41,7 +41,7 @@ function initPreview() {
   prevR.shadowMap.enabled = true;
   prevScene = new THREE.Scene();
   const pm = new THREE.PMREMGenerator(prevR); prevScene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-  prevCam = new THREE.PerspectiveCamera(32, 1, 0.1, 200); prevCam.position.set(9, 4.2, 11); prevCam.lookAt(0, 0.4, 0);
+  prevCam = new THREE.PerspectiveCamera(32, 1, 0.1, 200); prevCam.position.set(7.4, 3.3, 9); prevCam.lookAt(0, 0.1, 0);
   const plat = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 0.5, 64), new THREE.MeshStandardMaterial({ color: 0x1a2550, metalness: 0.6, roughness: 0.35 }));
   plat.position.y = -1.25; plat.receiveShadow = true; prevScene.add(plat);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.08, 8, 80), new THREE.MeshStandardMaterial({ color: 0xff7a1a, emissive: 0xff7a1a, emissiveIntensity: 2 }));
@@ -341,7 +341,7 @@ function buildWorld(cfg) { return cfg.mode === 'soccer' ? makeArena(cfg.stadium,
 
 function beginGame(cfg) {
   loading(true, 'Building ' + (cfg.mode === 'soccer' ? STADIUMS[cfg.stadium].name : TRACKS[cfg.track].name));
-  setTimeout(() => {
+  loadVehicleModels().then(() => setTimeout(() => {
     try {
       S.cfg = cfg;
       const world = buildWorld(cfg);
@@ -360,7 +360,7 @@ function beginGame(cfg) {
       show('hud');
     } catch (e) { console.error(e); $('lobby-msg').textContent = 'Something went wrong loading the game: ' + e.message; }
     loading(false);
-  }, 30);
+  }, 30));
 }
 
 function endGame() {
@@ -608,5 +608,6 @@ setInterval(() => { if (document.hidden && S.inGame && S.role === 'host' && S.si
 setupMenu(); setupLobby(); setupOverlays();
 try { initPreview(); } catch (e) { console.error(e); $('menu-msg').textContent = 'Your browser could not start 3D graphics (WebGL). Try Chrome, Edge or Firefox.'; }
 show('menu');
+loadVehicleModels().then(() => setPreviewCar());
 requestAnimationFrame(loop);
 window.__tg = S;

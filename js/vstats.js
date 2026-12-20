@@ -8,6 +8,7 @@ export const BASE = {
 
 export const VEHICLES = {
   racer:   { name: 'Racer',         desc: 'Balanced all-rounder', mod: {} },
+  cruiser: { name: 'LandCruiser 105', desc: 'Tough 4x4: heavy, grippy, hits hard', mod: { mass: 240, half: [1.45, 0.95, 2.5], rad: 1.05, accel: 31, maxSpeed: 45, turnLow: 2.8, turnHigh: 1.25, jump: 10, dj: 10, grip: 1.08 } },
   kart:    { name: 'Go-Kart',       desc: 'Small, quick, turns sharp', mod: { mass: 140, half: [1.2, 0.6, 1.8], accel: 40, maxSpeed: 47, turnLow: 3.5, turnHigh: 1.6, boostMax: 74 } },
   bus:     { name: 'School Bus',    desc: 'Heavy, hits hard, low jump', mod: { mass: 360, half: [1.6, 1.0, 3.0], rad: 1.15, accel: 27, maxSpeed: 43, turnLow: 2.5, turnHigh: 1.1, jump: 8.5, dj: 8.5, flip: 15, air: 0.75, boostMax: 74 } },
   plane:   { name: 'Stunt Plane',   desc: 'Light, jumps high, floats', mod: { mass: 130, accel: 31, maxSpeed: 44, jump: 13, dj: 13, air: 1.25, grav: 0.72, boostMax: 78 } },

@@ -201,7 +201,7 @@ export class GameView {
     this.lastCountdown = -1;
     this.env.night = !!(world.theme && world.theme.night) || world.trackId === 'city';
     this.setupPost();
-    startLoops(cfg.mode === 'soccer');
+    startLoops(cfg.mode === 'soccer', (cfg.players.find(p => p.id === localId) || {}).vehicle);
   }
 
   dispose() {
@@ -325,7 +325,7 @@ export class GameView {
       ud.body.position.y = ud.type === 'ufo' ? Math.sin(this.t * 3 + cs.p.name.length) * 0.15 : 0;
       for (const f of ud.flames) { f.visible = cs.boosting && !demo; if (f.visible) f.scale.setScalar(0.85 + Math.random() * 0.35); }
       // drift sparks (white -> blue -> orange -> purple) and a sideways body angle
-      const drifting = flags & 32, stage = (flags >> 6) & 3, ddir = flags & 256 ? 1 : -1;
+      const drifting = flags & 32; cs.drifting = !!drifting; const stage = (flags >> 6) & 3, ddir = flags & 256 ? 1 : -1;
       ud.body.rotation.y += ((drifting ? -ddir * 0.38 : 0) - ud.body.rotation.y) * Math.min(1, dt * 10);
       if (drifting && !demo) {
         const sc = [0xffffff, 0x3ab0ff, 0xff8a1a, 0xc05bff][stage];
@@ -426,7 +426,7 @@ export class GameView {
       this.camera.lookAt(this.camLook);
       const fov = 74 + (local.boosting ? 6 : 0) + Math.min(6, local.tv.length() / 14);
       this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4); this.camera.updateProjectionMatrix();
-      updateLoops(local.tv.length(), local.boosting, local.grounded);
+      updateLoops(local.tv.length(), local.boosting, local.grounded, local.drifting, dt);
       // shadows follow the player on tracks
       if (this.world.type === 'track') {
         const L = this.env.L; L.sun.target.position.copy(local.disp); L.sun.position.copy(local.disp).addScaledVector(L.dir, 200);
