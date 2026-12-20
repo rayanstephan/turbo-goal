@@ -57,7 +57,7 @@ let enabled = false;
 let capture = null; // rebinding callback
 
 export function onInput(ev, fn) { listeners[ev].push(fn); }
-export function setGameInput(on) { enabled = on; if (!on) held.clear(); }
+export function setGameInput(on) { enabled = on; if (!on) { held.clear(); if (typeof touch !== 'undefined') touch.btn = {}; } }
 export function captureNext(fn) { capture = fn; }
 
 function press(code, down) {
@@ -88,7 +88,10 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { press(e.code, false); if (e.code === 'Tab') listeners.scores.forEach(f => f(false)); });
 addEventListener('blur', () => held.clear());
+let lastTouch = 0;
+addEventListener('touchstart', () => { lastTouch = performance.now(); }, { passive: true, capture: true });
 addEventListener('mousedown', e => {
+  if (performance.now() - lastTouch < 1000) return;
   if (capture && e.target && e.target.closest && !e.target.closest('.bindbtn')) return;
   if (capture) { e.preventDefault(); const f = capture; capture = null; f({ kind: 'key', code: 'Mouse' + e.button }); return; }
   if (!enabled || !e.target || e.target.tagName !== 'CANVAS') return;
@@ -149,9 +152,83 @@ export function readInput() {
     const now = {}; for (let i = 0; i < p.buttons.length; i++) now[i] = !!(p.buttons[i].pressed || p.buttons[i].value > 0.5);
     prevPad[p.index] = now;
   }
+  if (touch.active) {
+    const t = touch;
+    if (t.sx || t.sy) { steer = t.sx; pitch = t.sy; }
+    if (t.autoGas) throttle = t.sy < -0.5 ? -1 : 1;
+    else if (Math.abs(t.sy) > 0.25) throttle = t.sy;
+    if (t.btn.boost) boost = true;
+    if (t.btn.drift) drift = true;
+    if (t.btn.jump) jump = true;
+  }
   if (!enabled) { throttle = steer = pitch = roll = 0; boost = drift = jump = false; }
   return { throttle, steer, pitch, yaw: steer, roll, boost, drift, jump, jc: counts.jc % 1000, ic: counts.ic % 1000, rc: counts.rc % 1000 };
 }
 
 // Gamepad edges for pause etc. while the game input is off (menus).
 export function pollPadMenus() { if (!enabled) readInput(); }
+
+// ------------------------------------------------------------------ touch screens (phones, tablets)
+// Left half of the screen is a floating steering stick (it appears where your thumb lands).
+// Right side has Jump, Boost, Drift and Item buttons. Gas is automatic unless turned off.
+export const isTouch = (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches) || /[?&]touch\b/.test(location.search);
+const touch = { active: false, sx: 0, sy: 0, btn: {}, autoGas: localStorage.getItem('tg-autogas') !== '0' };
+export function setAutoGas(on) { touch.autoGas = on; try { localStorage.setItem('tg-autogas', on ? '1' : '0'); } catch { } }
+export function getAutoGas() { return touch.autoGas; }
+
+export function initTouch(root) {
+  if (!isTouch || !root) return;
+  touch.active = true;
+  document.body.classList.add('touch');
+  root.innerHTML = `
+    <div class="t-stickzone" id="t-stickzone"><div class="t-base" id="t-base"><div class="t-knob" id="t-knob"></div></div></div>
+    <button class="t-btn t-jump" data-b="jump">JUMP</button>
+    <button class="t-btn t-boost" data-b="boost">BOOST</button>
+    <button class="t-btn t-drift" data-b="drift">DRIFT</button>
+    <button class="t-btn t-item" data-b="item">ITEM</button>
+    <button class="t-sm t-pause" data-b="pause" aria-label="Pause">II</button>
+    <button class="t-sm t-cam" data-b="ballcam" aria-label="Ball cam">CAM</button>
+    <button class="t-sm t-reset" data-b="reset" aria-label="Flip upright or reset">&#8634;</button>`;
+  const zone = root.querySelector('#t-stickzone'), base = root.querySelector('#t-base'), knob = root.querySelector('#t-knob');
+  let stickId = null, ox = 0, oy = 0;
+  const R = () => Math.max(46, Math.min(70, innerHeight * 0.11));
+  const home = () => { base.classList.remove('on'); base.style.left = ''; base.style.top = ''; knob.style.transform = ''; };
+  zone.addEventListener('pointerdown', e => {
+    if (stickId !== null) return;
+    e.preventDefault(); stickId = e.pointerId; zone.setPointerCapture(e.pointerId);
+    const r = zone.getBoundingClientRect(); ox = e.clientX; oy = e.clientY;
+    base.classList.add('on'); base.style.left = (ox - r.left) + 'px'; base.style.top = (oy - r.top) + 'px';
+  });
+  zone.addEventListener('pointermove', e => {
+    if (e.pointerId !== stickId) return;
+    const rad = R();
+    let dx = e.clientX - ox, dy = e.clientY - oy; const d = Math.hypot(dx, dy);
+    if (d > rad) { dx *= rad / d; dy *= rad / d; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const dz = v => Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88;
+    touch.sx = dz(dx / rad); touch.sy = dz(-dy / rad);
+  });
+  const endStick = e => { if (e.pointerId !== stickId) return; stickId = null; touch.sx = touch.sy = 0; home(); };
+  zone.addEventListener('pointerup', endStick); zone.addEventListener('pointercancel', endStick);
+  for (const b of root.querySelectorAll('[data-b]')) {
+    const a = b.dataset.b;
+    const down = e => {
+      e.preventDefault(); b.setPointerCapture && b.setPointerCapture(e.pointerId); b.classList.add('down');
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch { }
+      if (a === 'pause') { listeners.pause.forEach(f => f()); return; }
+      if (!enabled) return;
+      touch.btn[a] = true;
+      if (a === 'jump') counts.jc++;
+      if (a === 'item') counts.ic++;
+      if (a === 'reset') { counts.rc++; listeners.reset.forEach(f => f()); }
+      if (a === 'ballcam') listeners.ballcam.forEach(f => f());
+    };
+    const up = () => { b.classList.remove('down'); touch.btn[a] = false; };
+    b.addEventListener('pointerdown', down);
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  // stop the page from scrolling / zooming while playing
+  root.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  addEventListener('blur', () => { touch.sx = touch.sy = 0; touch.btn = {}; stickId = null; home(); });
+}

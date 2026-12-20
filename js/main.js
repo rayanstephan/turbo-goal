@@ -6,7 +6,7 @@ import { Sim, emptyInput } from './sim.js';
 import { makeArena, makeTrack, STADIUMS, TRACKS } from './worlddef.js';
 import { VEHICLES, ITEMS, TEAM_COLORS, TEAM_NAMES } from './vstats.js';
 import { buildVehicle, VEHICLE_ORDER, loadVehicleModels } from './vehicles.js';
-import { readInput, setGameInput, onInput, ACTIONS, binds, saveBinds, resetBinds, keyLabel, captureNext, pollPadForCapture, PAD_NAMES, pollPadMenus } from './input.js';
+import { readInput, setGameInput, onInput, ACTIONS, binds, saveBinds, resetBinds, keyLabel, captureNext, pollPadForCapture, PAD_NAMES, pollPadMenus, isTouch, initTouch, setAutoGas, getAutoGas } from './input.js';
 import { HostNet, ClientNet, randomCode } from './net.js';
 import { initAudio, setVolume } from './audio.js';
 
@@ -19,6 +19,7 @@ const MAX_PER_TEAM = 4, MAX_CARS = 8;
 
 // ---------------------------------------------------------------- profile
 const store = { get(k, d) { try { const v = localStorage.getItem('tg-' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem('tg-' + k, JSON.stringify(v)); } catch { } } };
+const DEFAULT_GFX = isTouch ? 'fast' : 'pretty';
 const profile = { name: store.get('name', ''), vehicle: store.get('vehicle', 'racer'), vol: store.get('vol', 0.55) };
 if (!VEHICLES[profile.vehicle]) profile.vehicle = 'racer';
 
@@ -78,8 +79,8 @@ function setupMenu() {
   $('name').addEventListener('input', () => { profile.name = $('name').value.trim(); store.set('name', profile.name); });
   const cycle = d => { const i = VEHICLE_ORDER.indexOf(profile.vehicle); profile.vehicle = VEHICLE_ORDER[(i + d + VEHICLE_ORDER.length) % VEHICLE_ORDER.length]; store.set('vehicle', profile.vehicle); setPreviewCar(); };
   $('vprev').onclick = () => cycle(-1); $('vnext').onclick = () => cycle(1);
-  $('btn-solo').onclick = () => { initAudio(); startSolo(); };
-  $('btn-practice').onclick = () => { initAudio(); startSolo(true); };
+  $('btn-solo').onclick = () => { initAudio(); goFullscreen(); startSolo(); };
+  $('btn-practice').onclick = () => { initAudio(); goFullscreen(); startSolo(true); };
   $('btn-controls').onclick = () => openControls();
   const embedded = window.self !== window.top;
   if (embedded) {
@@ -87,13 +88,13 @@ function setupMenu() {
     $('btn-host').disabled = true; $('btn-join').disabled = true; $('code').disabled = true;
     $('menu-msg').textContent = 'This preview is for solo and practice. Online rooms work from the full game link.';
   }
-  $('btn-host').onclick = () => { initAudio(); startHost(); };
-  $('btn-join').onclick = () => { initAudio(); startJoin($('code').value); };
+  $('btn-host').onclick = () => { initAudio(); goFullscreen(); startHost(); };
+  $('btn-join').onclick = () => { initAudio(); goFullscreen(); startJoin($('code').value); };
   $('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-join').click(); });
   const code = (location.hash || '').replace('#', '').toUpperCase();
   if (/^[A-Z0-9]{5}$/.test(code)) {
     $('joinbox').classList.remove('hidden'); $('joincode').textContent = code; $('code').value = code;
-    $('btn-join-link').onclick = () => { initAudio(); startJoin(code); };
+    $('btn-join-link').onclick = () => { initAudio(); goFullscreen(); startJoin(code); };
   }
 }
 function myName() { return (profile.name || 'Player').slice(0, 14); }
@@ -215,7 +216,7 @@ function setupLobby() {
     }
     if (t.dataset.skill && S.role !== 'client') { const p = S.lobby.players.find(p => p.id === t.dataset.skill); if (p) { p.skill = +t.value; store.set('botskill', p.skill); lobbyChanged(); } }
   });
-  $('btn-start').onclick = () => hostStart();
+  $('btn-start').onclick = () => { goFullscreen(); hostStart(); };
   $('btn-leave').onclick = () => leaveAll();
   $('btn-copy').onclick = async () => { try { await navigator.clipboard.writeText($('share-link').value); $('btn-copy').textContent = 'Copied'; setTimeout(() => $('btn-copy').textContent = 'Copy link', 1500); } catch { $('share-link').select(); } };
 }
@@ -345,7 +346,7 @@ function beginGame(cfg) {
     try {
       S.cfg = cfg;
       const world = buildWorld(cfg);
-      if (!S.view) { S.view = new GameView($('game')); S.view.setQuality(store.get('gfx', 'pretty')); }
+      if (!S.view) { S.view = new GameView($('game')); S.view.setQuality(store.get('gfx', DEFAULT_GFX)); }
       const inGame = cfg.players.some(p => p.id === S.myId);
       S.view.load(cfg, world, inGame ? S.myId : null);
       S.view.ballCam = cfg.mode === 'soccer' && store.get('ballcam', true);
@@ -389,9 +390,10 @@ function setupOverlays() {
   onInput('ballcam', () => { if (S.view && S.cfg && S.cfg.mode === 'soccer') { S.view.ballCam = !S.view.ballCam; store.set('ballcam', S.view.ballCam); } });
   onInput('scores', on => { if (S.inGame) { $('tabscores').classList.toggle('hidden', !on); if (on) renderTabScores(); } });
   $('btn-resume').onclick = () => togglePause(false);
+  $('opt-autogas').checked = getAutoGas(); $('opt-autogas').onchange = e => setAutoGas(e.target.checked);
   $('opt-ballcam').onchange = e => { S.view.ballCam = e.target.checked; store.set('ballcam', e.target.checked); };
   for (const id of ['opt-gfx', 'menu-gfx']) {
-    const el = $(id); el.innerHTML = Object.entries(QUALITY).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); el.value = store.get('gfx', 'pretty');
+    const el = $(id); el.innerHTML = Object.entries(QUALITY).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); el.value = store.get('gfx', DEFAULT_GFX);
     el.onchange = e => { store.set('gfx', e.target.value); $('opt-gfx').value = $('menu-gfx').value = e.target.value; if (S.view) S.view.setQuality(e.target.value); };
   }
   $('opt-vol').value = profile.vol; setVolume(profile.vol);
@@ -432,6 +434,7 @@ function renderBinds() {
     <td><button class="bindbtn" data-a="${a}" data-pad="1">${binds.pad[a] >= 0 ? esc(PAD_NAMES[binds.pad[a]] || 'Button ' + binds.pad[a]) : '—'}</button></td></tr>`).join('');
 }
 function hintText() {
+  if (isTouch) return 'Left thumb steers (pull down to brake) · JUMP twice to double jump, jump + stick to flip · Hold DRIFT to powerslide';
   const k = a => keyLabel(binds.keys[a][0]);
   return `${k('boost')} boost · ${k('jump')} jump · ${k('item')} item · ${k('ballcam')} ball cam · ${k('pause')} menu`;
 }
@@ -604,7 +607,19 @@ function loop(t) {
 // Keep the host's game running if its tab is hidden for a moment.
 setInterval(() => { if (document.hidden && S.inGame && S.role === 'host' && S.sim) { const t = performance.now(); hostTick(Math.min(0.1, (t - last) / 1000), t / 1000); last = t; } }, 20);
 
+// ---------------------------------------------------------------- phones and tablets
+// Go full screen and lock to landscape where the browser allows it (Android, iPad).
+function goFullscreen() {
+  if (!isTouch) return;
+  const el = document.documentElement;
+  try {
+    const r = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' });
+    if (r && r.then) r.then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
+  } catch { }
+}
+
 // ---------------------------------------------------------------- boot
+initTouch($('touch'));
 setupMenu(); setupLobby(); setupOverlays();
 try { initPreview(); } catch (e) { console.error(e); $('menu-msg').textContent = 'Your browser could not start 3D graphics (WebGL). Try Chrome, Edge or Firefox.'; }
 show('menu');
