@@ -252,6 +252,9 @@ export class Sim {
         this.ev('jump', { car: c.id });
       }
       c.w.set(0, 0, 0);
+    } else if (ctrl && (c.jumpPress || c.resetPress) && c.onBack) {
+      // upside down or on its side: jump (or reset) flips the car back onto its wheels
+      this.rightCar(c); this.ev('jump', { car: c.id });
     } else {
       c.airT += dt; c.jumpT += dt;
       if (c.holdT > 0) { if (inp.jump && ctrl) c.v.addScaledVector(up, st.jumpHold * dt); c.holdT -= dt; if (!inp.jump) c.holdT = 0; }
@@ -354,7 +357,7 @@ export class Sim {
           up.set(0, 1, 0).applyQuaternion(c.q);
         } else if (vn < 0) {
           c.v.addScaledVector(ct.n, -vn * 1.25);
-          if (ct.id === -1 || ct.id === -2) hitFloor = true;
+          if (ct.climb) hitFloor = true;
           if (vn < -10) this.ev('bonk', { car: c.id, s: -vn });
         }
       }
@@ -364,15 +367,23 @@ export class Sim {
       c.grounded = true; c.surfN.copy(bestN); c.airT = 0; c.upsideT = 0;
     } else {
       if (c.grounded) { c.grounded = false; c.airT = 0; }
-      if (hitFloor && c.v.length() < 6) {
+      c.onBack = hitFloor;
+      if (hitFloor && c.v.length() < 18) {
         c.upsideT += dt;
-        if (c.upsideT > 0.9) { // auto-right when stuck on the roof
+        if (c.upsideT > 0.6) { // auto-right when stuck on the roof or side
           const f = _d.set(0, 0, 1).applyQuaternion(c.q); f.y = 0;
           const yaw = Math.atan2(f.x, f.z);
           c.q.setFromAxisAngle(UP, yaw); c.v.set(0, 6, 0); c.upsideT = 0; c.p.y += 0.5;
         }
       } else c.upsideT = 0;
     }
+  }
+
+  rightCar(c) {
+    const f = _d.set(0, 0, 1).applyQuaternion(c.q); f.y = 0; if (f.lengthSq() < 0.01) f.set(0, 0, 1);
+    c.q.setFromAxisAngle(UP, Math.atan2(f.x, f.z));
+    c.v.y = Math.max(c.v.y, 7); c.p.y += 0.4; c.w.set(0, 0, 0); c.upsideT = 0; c.onBack = false;
+    c.jumped = true; c.dj = false; c.jumpT = 0.3; c.flipT = 0;
   }
 
   respawn(c) {

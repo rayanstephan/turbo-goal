@@ -5,13 +5,13 @@ export const ACTIONS = [
   ['left', 'Steer left'],
   ['right', 'Steer right'],
   ['boost', 'Boost'],
-  ['jump', 'Jump, double jump, flip'],
+  ['jump', 'Jump, double jump, flip (also flips you back over)'],
   ['drift', 'Powerslide (in air: roll with steer)'],
   ['rollL', 'Air roll left'],
   ['rollR', 'Air roll right'],
   ['item', 'Use item'],
   ['ballcam', 'Ball cam on/off'],
-  ['reset', 'Reset car / ball (practice, race)'],
+  ['reset', 'Flip car upright / reset (race) / drop ball (practice)'],
   ['pause', 'Pause menu'],
 ];
 const DEFAULT_KEYS = {
