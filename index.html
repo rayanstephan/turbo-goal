@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turbo Goal</title>
+<meta name="claude:search" content="A 3D browser game that mixes car soccer with kart racing and power-ups like shells, bananas and lightning. Drive, boost, jump and flip to score goals in stadiums or race on tracks, alone, against computer players, or online with friends. Looks like an arcade sports racer with bright stadiums and scenic tracks.">
+<meta name="description" content="Car soccer and kart racing with power-ups. Play online with friends or against computer players, right in the browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2228%22 fill=%22%23ff7a1a%22/%3E%3Cpath d=%22M20 40h24l-4-12H24z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- Title / profile -->
+<section id="menu" class="screen">
+  <div class="menu-wrap">
+    <div class="menu-left">
+      <h1 class="logo">Turbo<span>Goal</span></h1>
+      <p class="tag">Car soccer and kart racing with power-ups</p>
+      <label class="field">Your name<input id="name" maxlength="14" autocomplete="off" spellcheck="false"></label>
+      <div class="field">Vehicle
+        <div class="veh-pick"><button id="vprev" class="round" aria-label="Previous vehicle">&#8249;</button>
+          <div class="veh-info"><b id="vname">Racer</b><small id="vdesc"></small></div>
+          <button id="vnext" class="round" aria-label="Next vehicle">&#8250;</button></div>
+      </div>
+      <div id="joinbox" class="joinbox hidden">
+        <p>You were invited to room <b id="joincode"></b></p>
+        <button id="btn-join-link" class="btn primary big">Join the room</button>
+      </div>
+      <div class="menu-btns">
+        <button id="btn-solo" class="btn primary big">Play vs computers</button>
+        <button id="btn-host" class="btn big">Create online room</button>
+        <div class="join-row"><input id="code" maxlength="5" placeholder="Room code" autocomplete="off" spellcheck="false"><button id="btn-join" class="btn">Join</button></div>
+      </div>
+      <p id="menu-msg" class="msg"></p>
+      <div class="row-btns"><button id="btn-practice" class="btn">Practice</button><button id="btn-controls" class="btn">Controls</button></div>
+    </div>
+    <div class="menu-right"><canvas id="preview"></canvas></div>
+  </div>
+</section>
+
+<!-- Lobby / setup -->
+<section id="lobby" class="screen hidden">
+  <div class="lobby-wrap">
+    <header class="lobby-head">
+      <h2 id="lobby-title">Game setup</h2>
+      <div id="share" class="share hidden">
+        <span>Room <b id="room-code"></b></span>
+        <input id="share-link" readonly>
+        <button id="btn-copy" class="btn small">Copy link</button>
+      </div>
+    </header>
+    <div class="lobby-grid">
+      <div class="settings" id="settings"></div>
+      <div class="teams-area">
+        <div id="teams" class="teams"></div>
+        <p class="hint" id="lobby-hint"></p>
+      </div>
+    </div>
+    <footer class="lobby-foot">
+      <button id="btn-leave" class="btn">Leave</button>
+      <span id="lobby-msg" class="msg"></span>
+      <button id="btn-start" class="btn primary big">Start</button>
+    </footer>
+  </div>
+</section>
+
+<!-- In-game HUD -->
+<section id="hud" class="hidden">
+  <div id="scorebar" class="scorebar"></div>
+  <div id="raceinfo" class="raceinfo hidden"><div id="rpos" class="rpos"></div><div><div id="rlap"></div><div id="rtime"></div></div></div>
+  <div id="itemslot" class="itemslot"><div id="itemicon" class="itemicon"></div><div id="itemname"></div></div>
+  <div id="boost" class="boost"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="trk"/><circle id="boostarc" cx="60" cy="60" r="50" class="arc"/></svg><b id="boostnum">0</b><small>BOOST</small></div>
+  <div id="speed" class="speed"></div>
+  <div id="center" class="center"></div>
+  <div id="feed" class="feed"></div>
+  <div id="hint" class="hint-bar">Shift boost · Space jump · F item · C ball cam · Esc menu</div>
+  <div id="flash" class="flash"></div>
+  <div id="tabscores" class="tabscores hidden"></div>
+</section>
+
+<section id="pause" class="screen dim hidden">
+  <div class="panel">
+    <h2>Paused</h2>
+    <button id="btn-resume" class="btn primary">Resume</button>
+    <label class="row"><input type="checkbox" id="opt-ballcam"> Ball cam (C)</label>
+    <label class="row">Volume <input type="range" id="opt-vol" min="0" max="1" step="0.05"></label>
+    <button id="btn-pcontrols" class="btn">Controls</button>
+    <button id="btn-tolobby" class="btn hidden">End match, back to setup</button>
+    <button id="btn-quit" class="btn">Leave game</button>
+  </div>
+</section>
+
+<section id="results" class="screen dim hidden">
+  <div class="panel wide">
+    <h2 id="res-title">Full time</h2>
+    <div id="res-body"></div>
+    <div class="row-btns">
+      <button id="btn-rematch" class="btn primary">Play again</button>
+      <button id="btn-setup" class="btn">Back to setup</button>
+    </div>
+    <p id="res-wait" class="hint"></p>
+  </div>
+</section>
+
+<section id="controls" class="screen dim hidden">
+  <div class="panel wide">
+    <h2>Controls</h2>
+    <p class="hint">Click a box, then press the key, mouse button or gamepad button you want. Press Esc to cancel, Backspace to clear.</p>
+    <div class="scroll"><table class="bind-table" id="bind-table"></table></div>
+    <p class="hint">Gamepad: left stick steers and tilts in the air. Triggers drive unless you rebind them.</p>
+    <div class="row-btns"><button id="btn-bind-done" class="btn primary">Done</button><button id="btn-bind-reset" class="btn">Reset to defaults</button></div>
+  </div>
+</section>
+
+<div id="loading" class="loading hidden"><div class="spinner"></div><p id="loading-text">Loading</p></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
