@@ -5,6 +5,30 @@ import { buildStadium, buildTrack } from './scenery.js';
 import { TEAM_COLORS, FFA_COLORS } from './vstats.js';
 import { EFFECTS } from './sim.js';
 import { sfx, startLoops, stopLoops, updateLoops } from './audio.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+
+// Colour grade + vignette, applied in linear light before tone mapping.
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, uSat: { value: 1.12 }, uVig: { value: 0.32 }, uWarm: { value: 0.03 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform float uWarm; varying vec2 vUv;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(0.2126,0.7152,0.0722));
+      c.rgb = mix(vec3(l), c.rgb, uSat); c.rgb *= vec3(1.0+uWarm, 1.0, 1.0-uWarm);
+      vec2 d = vUv - 0.5; c.rgb *= 1.0 - uVig * smoothstep(0.25, 0.85, dot(d,d)*2.0);
+      gl_FragColor = c; }`,
+};
+export const QUALITY = { fast: 'Fast', pretty: 'Pretty', ultra: 'Ultra' };
+
+function blobTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 4, 64, 64, 62); gr.addColorStop(0, 'rgba(0,0,0,.75)'); gr.addColorStop(0.6, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
+}
 
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const UP = new V(0, 1, 0);
@@ -94,7 +118,7 @@ export class GameView {
   constructor(canvas) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.quality = 'pretty';
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.82;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -102,9 +126,41 @@ export class GameView {
     this.resize();
     addEventListener('resize', () => this.resize());
   }
+  setQuality(q) {
+    this.quality = QUALITY[q] ? q : 'pretty';
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(this.quality === 'fast' ? Math.min(dpr, 1) : this.quality === 'pretty' ? Math.min(dpr, 1.5) : Math.min(dpr, 2));
+    this.renderer.shadowMap.type = this.quality === 'fast' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    if (this.scene) this.setupPost();
+    this.resize();
+  }
+  setupPost() {
+    if (this.composer) { this.composer.dispose(); this.composer = null; }
+    const L = this.env && this.env.L;
+    if (L) {
+      const ms = this.quality === 'fast' ? 1024 : this.quality === 'pretty' ? 2048 : 4096;
+      if (L.sun.shadow.mapSize.x !== ms) { L.sun.shadow.mapSize.set(ms, ms); if (L.sun.shadow.map) { L.sun.shadow.map.dispose(); L.sun.shadow.map = null; } }
+    }
+    if (this.quality === 'fast') return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const c = this.composer = new EffectComposer(this.renderer, rt);
+    c.addPass(new RenderPass(this.scene, this.camera));
+    if (this.quality === 'ultra') {
+      const ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
+      ao.blendIntensity = 0.85; ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 2, scale: 1 });
+      c.addPass(ao);
+    }
+    const night = this.env && this.env.night;
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), night ? 0.7 : 0.22, 0.45, night ? 0.65 : 1.05);
+    c.addPass(this.bloom);
+    c.addPass(new ShaderPass(GradeShader));
+    c.addPass(new OutputPass());
+  }
   resize() {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    if (this.composer) { const s = this.renderer.getDrawingBufferSize(new THREE.Vector2()); this.composer.setSize(w, h); }
   }
 
   load(cfg, world, localId) {
@@ -120,7 +176,9 @@ export class GameView {
       scene.add(mesh);
       const tag = p.id !== localId ? nameTag(p.name + (p.bot ? ' (CPU)' : ''), color) : null;
       if (tag) scene.add(tag);
-      this.cars.set(p.id, { mesh, tag, p, color, disp: new V(), q: new Q(), tp: new V(), tv: new V(), tq: new Q(), t: 0, init: false, wheelRot: 0, state: null, grounded: true, boosting: false });
+      const blob = new THREE.Mesh(this.blobGeo || (this.blobGeo = new THREE.PlaneGeometry(1, 1)), new THREE.MeshBasicMaterial({ map: this.blobTex || (this.blobTex = blobTexture()), transparent: true, depthWrite: false, opacity: 0.8 }));
+      blob.renderOrder = 1; scene.add(blob);
+      this.cars.set(p.id, { mesh, tag, blob, p, color, disp: new V(), q: new Q(), tp: new V(), tv: new V(), tq: new Q(), t: 0, init: false, wheelRot: 0, state: null, grounded: true, boosting: false });
     }
     if (cfg.mode === 'soccer') {
       const mat = new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.35, metalness: 0.1, emissive: 0x223344, emissiveIntensity: 0.2 });
@@ -141,6 +199,8 @@ export class GameView {
     this.ballCam = cfg.mode === 'soccer';
     this.seenEv = 0; this.snap = null; this.snapT = 0; this.t = 0; this.shake = 0;
     this.lastCountdown = -1;
+    this.env.night = !!(world.theme && world.theme.night) || world.trackId === 'city';
+    this.setupPost();
     startLoops(cfg.mode === 'soccer');
   }
 
@@ -151,6 +211,8 @@ export class GameView {
       this.renderer.renderLists.dispose();
     }
     this.scene = null;
+    if (this.composer) { this.composer.dispose(); this.composer = null; }
+    this.blobTex = null; this.blobGeo = null;
   }
 
   setSnapshot(snap, now) {
@@ -198,6 +260,7 @@ export class GameView {
           const p = new V(...e.p);
           this.parts.burst(p, col, 600, 60, 1.6, 6); this.parts.burst(p, 0xffffff, 300, 40, 1.2, 6);
           if (this.bState) this.bState.hidden = 3;
+          this.env.cheer && this.env.cheer(1);
           this.shake = 0.8;
           break;
         }
@@ -206,6 +269,8 @@ export class GameView {
         case 'lap': if (mine) sfx.lap(); break;
         case 'finish': if (mine) sfx.finish(); break;
         case 'go': sfx.beep(true); break;
+        case 'miniturbo': if (mine) sfx.use('boost'); if (cs) this.parts.burst(cs.disp, [0, 0x3ab0ff, 0xff8a1a, 0xc05bff][e.stage], 40, 14, 0.5); break;
+        case 'hop': if (mine) sfx.jump(); break;
       }
     }
     return out;
@@ -259,10 +324,32 @@ export class GameView {
       if (ud.type === 'ufo') ud.body.rotation.y += dt * 1.5;
       ud.body.position.y = ud.type === 'ufo' ? Math.sin(this.t * 3 + cs.p.name.length) * 0.15 : 0;
       for (const f of ud.flames) { f.visible = cs.boosting && !demo; if (f.visible) f.scale.setScalar(0.85 + Math.random() * 0.35); }
+      // drift sparks (white -> blue -> orange -> purple) and a sideways body angle
+      const drifting = flags & 32, stage = (flags >> 6) & 3, ddir = flags & 256 ? 1 : -1;
+      ud.body.rotation.y += ((drifting ? -ddir * 0.38 : 0) - ud.body.rotation.y) * Math.min(1, dt * 10);
+      if (drifting && !demo) {
+        const sc = [0xffffff, 0x3ab0ff, 0xff8a1a, 0xc05bff][stage];
+        const col = new THREE.Color(sc);
+        const right = new V(-1, 0, 0).applyQuaternion(cs.q), up = new V(0, 1, 0).applyQuaternion(cs.q);
+        for (const side of [-1, 1]) {
+          const pnt = cs.disp.clone().addScaledVector(fwd, -1.6 * scale).addScaledVector(right, side * 1.2 * scale).addScaledVector(up, -0.85);
+          for (let k = 0; k < (stage ? 3 : 1); k++) this.parts.emit(pnt, new V((Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6).addScaledVector(fwd, -4), col, 0.25 + Math.random() * 0.2, 14);
+        }
+      }
       if (cs.boosting && !demo) {
         const back = cs.disp.clone().addScaledVector(fwd, -2.4 * scale);
         this.parts.emit(back, fwd.clone().multiplyScalar(-8).add(new V((Math.random() - 0.5) * 2, Math.random(), (Math.random() - 0.5) * 2)), new THREE.Color(0xff8a2a), 0.35);
         if (speed > 70) this.parts.emit(back, new V(0, 0.5, 0), new THREE.Color(0x66ccff), 0.5);
+      }
+      {
+        const up = new V(0, 1, 0).applyQuaternion(cs.q);
+        const b = cs.blob; b.visible = !demo && cs.grounded;
+        if (b.visible) {
+          const st = this.cfg.players.find(p => p.id === id);
+          b.position.copy(cs.disp).addScaledVector(up, -0.97); b.quaternion.copy(cs.q).multiply(new Q().setFromAxisAngle(new V(1, 0, 0), -Math.PI / 2));
+          const sz = (ud.type === 'bus' ? 1.5 : ud.type === 'plane' ? 1.2 : 1) * m.scale.x;
+          b.scale.set(3.6 * sz, 5.6 * sz, 1);
+        }
       }
       if (cs.tag) { cs.tag.visible = !demo; cs.tag.position.copy(cs.disp).add(new V(0, 4.2 * scale, 0)); }
       if (id === this.localId) local = cs;
@@ -350,6 +437,6 @@ export class GameView {
       const a = this.t * 0.1;
       this.camera.position.set(c.x + Math.cos(a) * 90, 50, c.z + Math.sin(a) * 90); this.camera.lookAt(c);
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera);
   }
 }

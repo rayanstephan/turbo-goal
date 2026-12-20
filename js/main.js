@@ -1,7 +1,7 @@
 // App flow: menu -> setup (lobby) -> match -> results. Handles solo, hosting and joining.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GameView, carColor } from './render.js';
+import { GameView, carColor, QUALITY } from './render.js';
 import { Sim, emptyInput } from './sim.js';
 import { makeArena, makeTrack, STADIUMS, TRACKS } from './worlddef.js';
 import { VEHICLES, ITEMS, TEAM_COLORS, TEAM_NAMES } from './vstats.js';
@@ -100,7 +100,7 @@ function myName() { return (profile.name || 'Player').slice(0, 14); }
 
 // ---------------------------------------------------------------- lobby model
 function defaultSettings() {
-  return Object.assign({ mode: 'soccer', format: '2', stadium: 'park', track: 'coast', matchType: 'time', minutes: 5, goalsToWin: 5, laps: 3, handling: 'different', items: true }, store.get('settings', {}));
+  return Object.assign({ physics: 'kart', mode: 'soccer', format: '2', stadium: 'park', track: 'coast', matchType: 'time', minutes: 5, goalsToWin: 5, laps: 3, handling: 'different', items: true }, store.get('settings', {}));
 }
 function teamCount(st) { if (st.mode === 'soccer') return st.format === '3' ? 3 : 2; return st.format === 'ffa' ? 1 : +st.format; }
 
@@ -155,6 +155,7 @@ function renderLobby() {
     h += `<label>Track <select data-key="track" ${dis}>${Object.entries(TRACKS).map(([k, v]) => `<option value="${k}" ${st.track === k ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>`;
     h += `<label>Laps ${seg('laps', [[2, '2'], [3, '3'], [5, '5']], st.laps, host)}</label>`;
   }
+  h += `<label>Driving feel ${seg('physics', [['kart', 'Kart (Mario Kart)'], ['rocket', 'Rocket (car soccer)']], st.physics, host)}</label>`;
   h += `<label>Vehicle handling ${seg('handling', [['fair', 'Fair (all the same)'], ['different', 'Different']], st.handling, host)}</label>`;
   h += `<label>Power-ups ${seg('items', [[true, 'On'], [false, 'Off']], st.items, host)}</label>`;
   $('settings').innerHTML = h;
@@ -331,7 +332,7 @@ function hostStart() {
   }
   $('lobby-msg').textContent = '';
   const players = (S.practice ? lb.players.filter(p => !p.bot) : lb.players).map((p, i) => ({ id: p.id, name: p.name, vehicle: p.vehicle, bot: p.bot, skill: p.skill ?? 1, team: S.practice ? 0 : st.mode === 'race' && n === 1 ? 100 + i : p.team }));
-  const cfg = { practice: !!S.practice, mode: st.mode, teamCount: n, handling: st.handling, matchType: st.matchType, minutes: st.minutes, goalsToWin: st.goalsToWin, laps: st.laps, items: st.items, stadium: st.stadium, track: st.track, players, seed: Math.floor(Math.random() * 1e9) };
+  const cfg = { practice: !!S.practice, physics: st.physics || 'kart', mode: st.mode, teamCount: n, handling: st.handling, matchType: st.matchType, minutes: st.minutes, goalsToWin: st.goalsToWin, laps: st.laps, items: st.items, stadium: st.stadium, track: st.track, players, seed: Math.floor(Math.random() * 1e9) };
   if (S.role === 'host') S.net.broadcast({ t: 'start', cfg });
   beginGame(cfg);
 }
@@ -344,7 +345,7 @@ function beginGame(cfg) {
     try {
       S.cfg = cfg;
       const world = buildWorld(cfg);
-      if (!S.view) S.view = new GameView($('game'));
+      if (!S.view) { S.view = new GameView($('game')); S.view.setQuality(store.get('gfx', 'pretty')); }
       const inGame = cfg.players.some(p => p.id === S.myId);
       S.view.load(cfg, world, inGame ? S.myId : null);
       S.view.ballCam = cfg.mode === 'soccer' && store.get('ballcam', true);
@@ -389,6 +390,10 @@ function setupOverlays() {
   onInput('scores', on => { if (S.inGame) { $('tabscores').classList.toggle('hidden', !on); if (on) renderTabScores(); } });
   $('btn-resume').onclick = () => togglePause(false);
   $('opt-ballcam').onchange = e => { S.view.ballCam = e.target.checked; store.set('ballcam', e.target.checked); };
+  for (const id of ['opt-gfx', 'menu-gfx']) {
+    const el = $(id); el.innerHTML = Object.entries(QUALITY).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''); el.value = store.get('gfx', 'pretty');
+    el.onchange = e => { store.set('gfx', e.target.value); $('opt-gfx').value = $('menu-gfx').value = e.target.value; if (S.view) S.view.setQuality(e.target.value); };
+  }
   $('opt-vol').value = profile.vol; setVolume(profile.vol);
   $('opt-vol').oninput = e => { profile.vol = +e.target.value; setVolume(profile.vol); store.set('vol', profile.vol); };
   $('btn-tolobby').onclick = () => backToSetup();

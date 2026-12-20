@@ -1,4 +1,4 @@
-# Turbo Goal
+# cookedRocketLeague
 
 Car soccer and kart racing with Mario Kart style power-ups, in the browser.
 

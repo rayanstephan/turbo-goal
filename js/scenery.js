@@ -23,6 +23,82 @@ function noise(g, w, h, amount, alpha = 0.08) {
   g.putImageData(img, 0, 0);
 }
 
+// Procedural normal map from a tiling value-noise height field.
+const _texCache = {};
+export function noiseNormal(size = 256, scale = 8, strength = 2.5, seed = 1) {
+  const key = [size, scale, strength, seed].join(',');
+  if (_texCache[key]) return _texCache[key];
+  const nz = makeNoise(seed);
+  const H = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    // tileable by blending 4 samples
+    const u = x / size, v = y / size;
+    const a = nz(u * scale, v * scale, 4), b = nz((u - 1) * scale, v * scale, 4), c = nz(u * scale, (v - 1) * scale, 4), d = nz((u - 1) * scale, (v - 1) * scale, 4);
+    H[y * size + x] = (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+  }
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const g = cv.getContext('2d'); const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const h = (i, j) => H[((j + size) % size) * size + ((i + size) % size)];
+    const dx = (h(x + 1, y) - h(x - 1, y)) * strength * size / 64, dy = (h(x, y + 1) - h(x, y - 1)) * strength * size / 64;
+    const l = Math.hypot(dx, dy, 1);
+    const k = (y * size + x) * 4;
+    img.data[k] = (-dx / l * 0.5 + 0.5) * 255; img.data[k + 1] = (-dy / l * 0.5 + 0.5) * 255; img.data[k + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return (_texCache[key] = t);
+}
+export function detailTex(seed = 3, contrast = 0.25) {
+  const key = 'd' + seed + contrast; if (_texCache[key]) return _texCache[key];
+  const nz = makeNoise(seed); const size = 256;
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const g = cv.getContext('2d'); const img = g.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = x / size, v = y / size, sc = 16;
+    const a = nz(u * sc, v * sc, 5), b = nz((u - 1) * sc, v * sc, 5), c = nz(u * sc, (v - 1) * sc, 5), d = nz((u - 1) * sc, (v - 1) * sc, 5);
+    const n = (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+    const val = 255 * (1 - contrast + contrast * 2 * n) * (0.94 + Math.random() * 0.06);
+    const k = (y * size + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = Math.min(255, val); img.data[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return (_texCache[key] = t);
+}
+function addClouds(scene, r, tint = 0xffffff, count = 34) {
+  const tex = canvasTex(256, 128, (g, w, h) => {
+    for (let i = 0; i < 26; i++) {
+      const x = 40 + Math.random() * (w - 80), y = 50 + Math.random() * 40 - (Math.abs(x - w / 2) / w) * 30, rr = 18 + Math.random() * 30;
+      const gr = g.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, rr, 0, Math.PI * 2); g.fill();
+    }
+  });
+  const grp = new THREE.Group();
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.SpriteMaterial({ map: tex, color: tint, transparent: true, opacity: 0.75 + r() * 0.25, fog: false, depthWrite: false });
+    const sp = new THREE.Sprite(m);
+    const a = r() * Math.PI * 2, d = 900 + r() * 1600;
+    sp.position.set(Math.cos(a) * d, 260 + r() * 380, Math.sin(a) * d);
+    const sc = 500 + r() * 700; sp.scale.set(sc, sc * 0.45, 1);
+    grp.add(sp);
+  }
+  scene.add(grp);
+  return grp;
+}
+// Crowd material that bobs and jumps (gl_InstanceID gives each person their own rhythm).
+export function crowdMaterial() {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+  m.userData.uni = { uTime: { value: 0 }, uJump: { value: 0 } };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, m.userData.uni);
+    sh.vertexShader = 'uniform float uTime; uniform float uJump;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      `#include <begin_vertex>
+       float fid = float(gl_InstanceID);
+       transformed.y += sin(uTime * 2.3 + fid * 1.7) * 0.06 + max(0.0, sin(uTime * 9.0 + fid * 2.3)) * uJump * 0.7;`);
+  };
+  return m;
+}
+
 // Cheap value noise for terrain
 function makeNoise(seed) {
   const r = rng(seed); const P = new Float32Array(512); for (let i = 0; i < 512; i++) P[i] = r();
@@ -175,7 +251,7 @@ function netTexture() {
 }
 
 function adTexture(night) {
-  const words = ['TURBO GOAL', 'BOOST!', 'ITEM BOX', 'SUPER JUMP', 'FLIP RESET', 'GG'];
+  const words = ['COOKEDROCKETLEAGUE', 'BOOST!', 'ITEM BOX', 'SUPER JUMP', 'FLIP RESET', 'GG'];
   return canvasTex(1024, 64, (g, w, h) => {
     g.fillStyle = night ? '#090c22' : '#101318'; g.fillRect(0, 0, w, h);
     g.font = 'bold 40px Arial'; g.textBaseline = 'middle';
@@ -221,9 +297,13 @@ function crowdAndStands(group, def, look, r) {
     group.add(m);
   }
   const seatM = instanced(new THREE.BoxGeometry(0.8, 0.5, 0.7), new THREE.MeshStandardMaterial({ roughness: 0.7 }), seats, false);
-  const peopleM = instanced(new THREE.BoxGeometry(0.55, 1.1, 0.4), new THREE.MeshStandardMaterial({ roughness: 0.8 }), people, false);
-  group.add(seatM, peopleM);
-  return { peopleM, people };
+  const cmat = crowdMaterial();
+  const body = new THREE.CapsuleGeometry(0.26, 0.55, 3, 8);
+  const peopleM = instanced(body, cmat, people, false);
+  const head = new THREE.SphereGeometry(0.2, 10, 8); head.translate(0, 0.62, 0);
+  const headM = instanced(head, cmat, people.map(p => ({ ...p, c: new THREE.Color().setHSL(0.07, 0.45, 0.35 + (p.s - 0.85) * 1.2) })), false);
+  group.add(seatM, peopleM, headM);
+  return { peopleM, people, cmat };
 }
 
 export function buildStadium(def, scene, renderer) {
@@ -232,6 +312,7 @@ export function buildStadium(def, scene, renderer) {
   const r = rng(42);
   const sunDir = look.night ? new V(-0.3, 1, 0.4) : new V().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - look.elev), THREE.MathUtils.degToRad(look.azim));
   addSky(scene, renderer, look);
+  if (!look.night) addClouds(scene, r, def.themeId === 'desert' ? 0xffe2c4 : 0xffffff);
   if (look.night) {
     const pm = new THREE.PMREMGenerator(renderer);
     const es = new THREE.Scene(); es.background = new THREE.Color(0x101830);
@@ -251,7 +332,8 @@ export function buildStadium(def, scene, renderer) {
   const fg = new THREE.ShapeGeometry(shape); fg.rotateX(-Math.PI / 2);
   const pos = fg.attributes.position, uv = fg.attributes.uv;
   for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + X) / (2 * X), 1 - (pos.getZ(i) + Z) / (2 * Z));
-  const fieldMat = new THREE.MeshStandardMaterial({ map: tex, roughness: def.themeId === 'frost' ? 0.25 : 0.95, metalness: def.themeId === 'frost' ? 0.1 : 0 });
+  const fn = noiseNormal(256, 24, def.themeId === 'frost' ? 0.8 : 3.2, 11).clone(); fn.needsUpdate = true; fn.repeat.set(70, 100);
+  const fieldMat = new THREE.MeshStandardMaterial({ map: tex, normalMap: fn, normalScale: new THREE.Vector2(0.55, 0.55), roughness: def.themeId === 'frost' ? 0.22 : 0.9, metalness: def.themeId === 'frost' ? 0.15 : 0 });
   const field = new THREE.Mesh(fg, fieldMat); field.receiveShadow = true; group.add(field);
 
   // surrounding ground
@@ -396,8 +478,7 @@ export function buildStadium(def, scene, renderer) {
   if (look.peaks) {
     hills(far, 0xeef4fa, r, 1100, 260, true);
     const pines = []; for (let i = 0; i < 400; i++) { const a = r() * Math.PI * 2, d = 170 + r() * 450; pines.push({ x: Math.cos(a) * d, y: 0, z: Math.sin(a) * d, s: 0.8 + r() * 1.0, ry: r() * 6 }); }
-    const pg = new THREE.ConeGeometry(3.5, 13, 7); pg.translate(0, 8, 0);
-    far.add(instanced(pg, new THREE.MeshStandardMaterial({ color: 0x24503a, flatShading: true }), pines));
+    pineTiers(far, pines, 1.1);
   }
   const snow = look.snow ? snowfall(scene) : null;
 
@@ -407,11 +488,23 @@ export function buildStadium(def, scene, renderer) {
 
   return {
     group, L, pads, boxes, goalVis, crowd, snow,
+    cheer(k) { crowd.cmat.userData.uni.uJump.value = Math.max(crowd.cmat.userData.uni.uJump.value, k); },
     update(dt, t, snap, focus) {
+      const u = crowd.cmat.userData.uni; u.uTime.value = t; u.uJump.value = Math.max(0.15, u.uJump.value - dt * 0.25);
       for (const gv of goalVis) { const s = snap && snap.gs ? snap.gs[def.goals.indexOf(gv.g)] ?? 1 : 1; if (Math.abs(s - gv.last) > 0.005) { gv.set(s); gv.last = s; } }
       if (snow) snow.update(dt, focus);
     },
   };
+}
+
+function pineTiers(group, list, k) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x24553a, roughness: 0.9, flatShading: true });
+  [[4.2, 6, 3.5], [3.2, 5, 7], [2.1, 4.2, 10]].forEach(([rad, h, y]) => {
+    const g = new THREE.ConeGeometry(rad * k, h * k, 8); g.translate(0, y * k, 0);
+    group.add(instanced(g, mat, list));
+  });
+  const t = new THREE.CylinderGeometry(0.35, 0.5, 3, 6); t.translate(0, 1.5, 0);
+  group.add(instanced(t, new THREE.MeshStandardMaterial({ color: 0x4a3426 }), list));
 }
 
 function hills(group, color, r, dist, height, snowy) {
@@ -446,7 +539,7 @@ function snowfall(scene) {
 
 // ---------------------------------------------------------------- tracks
 const TRACK_LOOK = {
-  coast:  { elev: 30, azim: 200, grass: [0.25, 0.5, 0.36], rock: 0x8a7d6b, sand: true, sea: -90, fog: 0xcfe2f0, fogD: 0.0007, barrier: ['#e53935', '#ffffff'] },
+  coast:  { elev: 30, azim: 200, grass: [0.25, 0.5, 0.36], rock: 0x8a7d6b, sand: true, sea: -90, fog: 0xcfe2f0, fogD: 0.00035, barrier: ['#e53935', '#ffffff'] },
   alpine: { elev: 25, azim: 140, grass: [0.28, 0.4, 0.3], rock: 0x6f6f72, snowLine: 70, mountains: 260, fog: 0xdfe8f2, fogD: 0.0007, barrier: ['#1e88e5', '#ffffff'] },
   canyon: { elev: 12, azim: 240, turbidity: 9, rayleigh: 2.5, grass: [0.07, 0.55, 0.45], rock: 0xa0522d, mesas: true, fog: 0xe8c39a, fogD: 0.0008, barrier: ['#ffb300', '#3e2723'] },
   city:   { night: true, grass: [0.6, 0.1, 0.12], rock: 0x333333, city: true, fog: 0x0b1020, fogD: 0.0012, barrier: ['#ff2fd0', '#2fe9ff'] },
@@ -471,6 +564,8 @@ export function buildTrack(def, scene, renderer) {
   const bb = new THREE.Box3(); S.forEach(s => bb.expandByPoint(s.c));
   const ctr = bb.getCenter(new V());
 
+  if (!look.night) addClouds(scene, r, def.trackId === 'canyon' ? 0xffe2c4 : 0xffffff);
+  let waterN = null;
   // terrain
   const size = 2600, seg = 220;
   const tg = new THREE.PlaneGeometry(size, size, seg, seg); tg.rotateX(-Math.PI / 2); tg.translate(ctr.x, 0, ctr.z);
@@ -498,10 +593,13 @@ export function buildTrack(def, scene, renderer) {
   }
   tg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   tg.computeVertexNormals();
-  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: false }));
+  const tdet = detailTex(4, look.city ? 0.15 : 0.3).clone(); tdet.needsUpdate = true; tdet.repeat.set(260, 260);
+  const tnorm = noiseNormal(256, 16, 3, 8).clone(); tnorm.needsUpdate = true; tnorm.repeat.set(260, 260);
+  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, map: tdet, normalMap: tnorm, normalScale: new THREE.Vector2(0.8, 0.8), roughness: 0.95 }));
   terrain.receiveShadow = true; group.add(terrain);
   if (look.sea != null) {
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshPhysicalMaterial({ color: 0x1f6f9a, roughness: 0.08, metalness: 0.1, clearcoat: 1, transparent: true, opacity: 0.92 }));
+    waterN = noiseNormal(256, 6, 4, 21).clone(); waterN.needsUpdate = true; waterN.repeat.set(120, 120);
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshPhysicalMaterial({ color: 0x14597d, roughness: 0.12, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05, normalMap: waterN, normalScale: new THREE.Vector2(0.35, 0.35), transparent: true, opacity: 0.94 }));
     water.rotation.x = -Math.PI / 2; water.position.y = -2; group.add(water);
   }
 
@@ -527,7 +625,8 @@ export function buildTrack(def, scene, renderer) {
     g.setIndex(idx); g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; group.add(m); return m;
   };
-  ribbon(hw, -hw, 0.02, new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.85 }), 24);
+  const an = noiseNormal(256, 48, 2.2, 31);
+  ribbon(hw, -hw, 0.02, new THREE.MeshStandardMaterial({ map: asphalt, normalMap: an, normalScale: new THREE.Vector2(0.6, 0.6), roughness: look.night ? 0.55 : 0.82 }), 24);
   ribbon(hw + 2.2, hw - 0.2, 0.05, new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.6 }), 6);
   ribbon(-hw + 0.2, -hw - 2.2, 0.05, new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.6 }), 6);
   // shoulder to blend the road into the terrain
@@ -615,8 +714,7 @@ export function buildTrack(def, scene, renderer) {
   }
   if (def.trackId === 'alpine') {
     const pines = place(700, hw + 9, 260, p => ({ x: p.x, y: p.y, z: p.z, s: 0.8 + r() * 0.8, ry: r() * 6 }));
-    const pg = new THREE.ConeGeometry(3.2, 12, 7); pg.translate(0, 7.5, 0);
-    group.add(instanced(pg, new THREE.MeshStandardMaterial({ color: 0x1f4a33, flatShading: true }), pines));
+    pineTiers(group, pines, 1);
     const pt = new THREE.CylinderGeometry(0.4, 0.5, 2.5, 5); pt.translate(0, 1.2, 0);
     group.add(instanced(pt, new THREE.MeshStandardMaterial({ color: 0x4a3426 }), pines));
     const rocks = place(120, hw + 8, 200, p => ({ x: p.x, y: p.y, z: p.z, s: 1.5 + r() * 4, ry: r() * 6, c: new THREE.Color().setHSL(0, 0, 0.35 + r() * 0.2) }));
@@ -664,5 +762,5 @@ export function buildTrack(def, scene, renderer) {
   }
 
   const boxes = def.boxes.map(p => { const m = itemBoxMesh(); m.position.copy(p); group.add(m); return m; });
-  return { group, L, pads: [], boxes, goalVis: [], update() {} };
+  return { group, L, pads: [], boxes, goalVis: [], cheer() {}, update(dt, t) { if (waterN) waterN.offset.set(t * 0.004, t * 0.0025); } };
 }

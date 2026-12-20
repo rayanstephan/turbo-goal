@@ -6,7 +6,10 @@ import { botInput } from './bot.js';
 const V = THREE.Vector3, Q = THREE.Quaternion;
 const UP = new V(0, 1, 0);
 const G = 23;
-const BALL_R = 3.1, BALL_MASS = 32, BALL_MAX = 115;
+const BALL_R = 3.2, BALL_MASS = 30, BALL_MAX = 125;
+// Rocket League steering curvature table: [speed m/s, curvature 1/m]
+const CURV = [[0, 0.197], [17.5, 0.114], [35, 0.067], [52.5, 0.039], [61.25, 0.0314], [87.5, 0.0251]];
+function curvature(v) { for (let i = 1; i < CURV.length; i++) if (v <= CURV[i][0]) { const [a, ka] = CURV[i - 1], [b, kb] = CURV[i]; return ka + (kb - ka) * (v - a) / (b - a); } return CURV[CURV.length - 1][1]; }
 const _a = new V(), _b = new V(), _c = new V(), _d = new V(), _q = new Q(), _q2 = new Q();
 const contacts = [];
 
@@ -73,7 +76,7 @@ export class Sim {
       else { sp = w.spawn(c.slot); c.ti = sp.i; c.lastS = w.samples[sp.i].s; c.prog = c.lastS - w.length; c.lap = 0; c.finished = false; }
       c.p.copy(sp.p); c.v.set(0, 0, 0); c.w.set(0, 0, 0);
       c.q.setFromAxisAngle(UP, sp.yaw);
-      c.grounded = true; c.surfN.set(0, 1, 0); c.jumped = c.dj = false; c.flipT = 0; c.demoT = 0;
+      c.grounded = true; c.surfN.set(0, 1, 0); c.jumped = c.dj = false; c.flipT = 0; c.demoT = 0; c.drift = null;
       if (this.mode === 'race' && w.samples[sp.i]) {
         const s = w.samples[sp.i];
         c.surfN.copy(s.N);
@@ -179,36 +182,61 @@ export class Sim {
       let vf = c.v.dot(fwd), vl = c.v.dot(right);
       const vn = c.v.dot(n);
       const max = st.maxSpeed * slowMul;
+      const kart = this.cfg.physics !== 'rocket';
       if (ctrl) {
         const th = inp.throttle;
         if (th !== 0) {
-          if (vf * th < 0) vf += th * st.brake * dt;
+          if (vf * th < 0) vf += th * (kart ? 95 : 122) * dt;
           else {
             const lim = th > 0 ? max : max * 0.55;
-            if (Math.abs(vf) < lim) vf += th * st.accel * (1 - 0.6 * Math.abs(vf) / lim) * dt;
+            const x = Math.abs(vf) / lim;
+            // kart: punchy launch that eases into top speed; rocket: Rocket League's throttle curve
+            const a = kart ? st.accel * 1.55 * (1 - 0.55 * x * x) : st.accel / 34 * (x < 0.993 ? 56 - 50.4 * x : 0);
+            if (x < 1) vf += th * a * dt;
           }
-        } else if (!wantBoost) vf -= Math.sign(vf) * Math.min(Math.abs(vf), st.coast * dt);
+        } else if (!wantBoost) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (kart ? 11 : 18.4) * dt);
         if (wantBoost) {
           vf += st.boostAccel * dt;
           c.boosting = true;
           if (e.mush <= 0) c.boost = Math.max(0, c.boost - 33.3 * dt);
         }
-        if (!c.boosting && vf > max) vf -= (vf - max) * 0.9 * dt;
+        if (!c.boosting && vf > max && (kart || inp.throttle <= 0)) vf -= (vf - max) * (kart ? 1.4 : 0.9) * dt;
       } else {
         vf *= Math.exp(-2.2 * dt);
       }
       vf = Math.min(vf, boostCap);
+      // Mario Kart style drift: hop in while steering, hold to charge a mini-turbo, release to fire it
+      if (kart) {
+        if (ctrl && inp.drift && !c.drift && Math.abs(inp.steer) > 0.3 && vf > 14) {
+          c.drift = { dir: Math.sign(inp.steer), t: 0, stage: 0 };
+          c.v.addScaledVector(n, 3.6); this.ev('hop', { car: c.id });
+        }
+        if (c.drift && (!inp.drift || vf < 9 || !ctrl)) {
+          const st2 = c.drift.stage; c.drift = null;
+          if (st2 > 0 && ctrl) { e.mush = Math.max(e.mush, [0, 0.5, 0.95, 1.45][st2]); this.ev('miniturbo', { car: c.id, stage: st2 }); }
+        }
+      }
       const drift = ctrl && inp.drift;
       const grip = st.grip * this.world.theme.grip;
-      vl *= Math.exp(-(drift ? 1.2 : 13 * grip) * dt);
+      vl *= Math.exp(-(c.drift ? 3.2 : drift && !kart ? 1.2 : (kart ? 19 : 13) * grip) * dt);
       c.v.copy(fwd).multiplyScalar(vf).addScaledVector(right, vl).addScaledVector(n, vn);
       // steering
       if (ctrl) {
         const sp = Math.abs(vf);
-        const rate = (st.turnLow + (st.turnHigh - st.turnLow) * Math.min(1, sp / st.boostMax)) * Math.min(1, sp / 5) * (drift ? 1.45 : 1);
-        const ang = -inp.steer * rate * dt * (vf >= -0.5 ? 1 : -1);
+        let rate, steer = inp.steer;
+        if (c.drift) {
+          const d = c.drift; d.t += dt * (0.65 + 0.45 * Math.max(0, steer * d.dir));
+          d.stage = d.t > 2.3 ? 3 : d.t > 1.25 ? 2 : d.t > 0.55 ? 1 : 0;
+          steer = d.dir * (0.55 + 0.45 * Math.max(-1, Math.min(1, steer * d.dir + 0.25)));
+          rate = 2.7 * (st.turnLow / 3.1);
+        } else if (kart) {
+          rate = (st.turnLow * 0.92 + (st.turnHigh * 1.15 - st.turnLow * 0.92) * Math.min(1, sp / st.boostMax)) * Math.min(1, sp / 4);
+        } else {
+          rate = sp * curvature(sp) * (st.turnLow / 3.1) * (drift ? 1.45 : 1);
+        }
+        const ang = -steer * rate * dt * (vf >= -0.5 ? 1 : -1);
         _q.setFromAxisAngle(n, ang); c.q.premultiply(_q);
-        c.v.lerp(_d.copy(c.v).applyQuaternion(_q), drift ? 0.2 : 0.85);
+        c.v.lerp(_d.copy(c.v).applyQuaternion(_q), c.drift ? 0.55 : drift && !kart ? 0.2 : 0.9);
       } else if (e.spin > 0) {
         _q.setFromAxisAngle(n, 14 * dt); c.q.premultiply(_q);
       }
@@ -239,7 +267,7 @@ export class Sim {
           const rh = new V().crossVectors(fh, UP);
           const dir = fh.clone().multiplyScalar(sy / mag).addScaledVector(rh, sx / mag);
           c.v.addScaledVector(dir, st.flip);
-          if (c.v.y < 0) c.v.y *= 0.3;
+          if (c.v.y < 0) c.v.y = 0;
           c.flipAxis.set(sy / mag, 0, sx / mag).normalize();
           c.flipT = 0.62;
           this.ev('flip', { car: c.id });
@@ -249,8 +277,11 @@ export class Sim {
         }
       }
       // rotation
+      if (ctrl && inp.throttle) c.v.addScaledVector(fwd, 2.3 * inp.throttle * dt);
       if (c.flipT > 0) {
         c.flipT -= dt;
+        // flip cancel: pull the stick against a front/back flip to stop the rotation
+        if (c.flipAxis.x !== 0 && inp.pitch * Math.sign(c.flipAxis.x) < -0.5) c.flipAxis.x *= Math.exp(-8 * dt);
         c.w.copy(c.flipAxis).multiplyScalar(9.5).applyQuaternion(c.q);
         if (c.flipT <= 0) c.w.multiplyScalar(0.25);
       } else if (ctrl) {
@@ -258,10 +289,17 @@ export class Sim {
         const wl = _d.copy(c.w).applyQuaternion(_q);
         const a = st.air;
         let pi = inp.pitch, yi = -inp.yaw, ri = inp.roll;
-        if (inp.drift && !ri) { ri = inp.steer; yi = 0; }
+        if (inp.drift && !ri && !c.drift) { ri = inp.steer; yi = 0; }
         wl.x += (12.1 * a * pi - 2.8 * (1 - Math.abs(pi)) * wl.x) * dt;
         wl.y += (8.9 * a * yi - 1.9 * (1 - Math.abs(yi)) * wl.y) * dt;
         wl.z += (36 * a * ri - 4.5 * wl.z) * dt;
+        if (this.cfg.physics !== 'rocket') {
+          // kart feel: the car rights itself in the air so it lands on its wheels
+          const upL = _a.set(0, 1, 0).applyQuaternion(_q); // world up in car space
+          const k = (Math.abs(pi) + Math.abs(ri) + Math.abs(yi) > 0.3 ? 2.5 : 7);
+          wl.x += (-upL.z * k - wl.x * 2.2) * dt * (c.airT > 0.12 ? 1 : 0);
+          wl.z += (upL.x * k - wl.z * 2.2) * dt * (c.airT > 0.12 ? 1 : 0);
+        }
         const m = wl.length(); if (m > 5.5) wl.multiplyScalar(5.5 / m);
         c.w.copy(wl).applyQuaternion(c.q);
       } else if (e.spin > 0) {
@@ -373,7 +411,7 @@ export class Sim {
     const b = this.ball;
     if (this.phase === 'goal') { b.v.multiplyScalar(0.96); b.p.addScaledVector(b.v, dt); return; }
     if (this.phase === 'countdown' || this.phase === 'over') return;
-    b.v.y -= G * 0.9 * dt;
+    b.v.y -= G * dt;
     b.v.multiplyScalar(1 - 0.03 * dt);
     for (const c of this.cars) {
       if (c.eff.magnet > 0 && c.demoT <= 0) {
@@ -421,14 +459,16 @@ export class Sim {
     const vn = vrel.dot(n);
     if (vn < 0) {
       const mc = st.mass * (c.eff.mega > 0 ? 2 : 1);
-      const j = -(1.35) * vn / (1 / BALL_MASS + 1 / mc);
+      // physical part (almost no bounce), then Rocket League's extra "hit" impulse
+      const j = -(1.03) * vn / (1 / BALL_MASS + 1 / mc);
       b.v.addScaledVector(n, j / BALL_MASS);
       c.v.addScaledVector(n, -j / mc);
-      // Rocket League style extra push, mostly along the car's facing
       const fwd = new V(0, 0, 1).applyQuaternion(c.q);
-      const dir = n.clone(); dir.y *= 0.4; dir.addScaledVector(fwd, 0.25).normalize();
-      const extra = Math.min(-vn, 40) * 0.55 * Math.min(2, mc / 180);
-      b.v.addScaledVector(dir, extra);
+      const dir = new V().subVectors(b.p, c.p); dir.y *= 0.35; dir.normalize();
+      dir.addScaledVector(fwd, -0.35 * dir.dot(fwd)).normalize();
+      const rv = Math.min(161, vrel.length());
+      const scale = rv <= 17.5 ? 0.65 : rv <= 80.5 ? 0.65 - 0.1 * (rv - 17.5) / 63 : 0.55 - 0.25 * (rv - 80.5) / 80.5;
+      b.v.addScaledVector(dir, rv * scale * Math.min(1.6, Math.sqrt(mc / 180)));
       this.touch(c);
       if (-vn > 6) this.ev('kick', { s: -vn, car: c.id });
     }
@@ -476,7 +516,7 @@ export class Sim {
       const demoCheck = (att, vic, dir) => {
         const f = new V(0, 0, 1).applyQuaternion(att.q);
         const spd = att.v.dot(f);
-        return !friendly && this.mode === 'soccer' && spd > att.st.boostMax * 0.9 && f.dot(dir) > 0.6 && vic.eff.shield <= 0;
+        return !friendly && this.mode === 'soccer' && spd > att.st.boostMax * 0.94 && f.dot(dir) > 0.6 && vic.eff.shield <= 0;
       };
       if (demoCheck(a, b, n)) { this.demolish(b, a); continue; }
       if (demoCheck(b, a, n.clone().negate())) { this.demolish(a, b); continue; }
@@ -484,7 +524,8 @@ export class Sim {
       a.v.addScaledVector(n, -jimp / ma); b.v.addScaledVector(n, jimp / mb);
       if (!friendly && -vn > 12) {
         // bump: lighter car gets popped
-        if (ma >= mb) { b.v.y += Math.min(9, -vn * 0.18); b.grounded = false; } else { a.v.y += Math.min(9, -vn * 0.18); a.grounded = false; }
+        if (this.cfg.physics === 'rocket') { if (ma >= mb) { b.v.y += Math.min(9, -vn * 0.18); b.grounded = false; } else { a.v.y += Math.min(9, -vn * 0.18); a.grounded = false; } }
+        else { a.v.addScaledVector(n, -Math.min(8, -vn * 0.25) * mb / (ma + mb)); b.v.addScaledVector(n, Math.min(8, -vn * 0.25) * ma / (ma + mb)); }
       }
       if (a.eff.mega > 0 && b.eff.mega <= 0) this.hit(b, 'crush', a);
       if (b.eff.mega > 0 && a.eff.mega <= 0) this.hit(a, 'crush', b);
@@ -686,7 +727,7 @@ export class Sim {
     const out = {
       ph: this.phase, pt: r(this.phaseT), clk: r(this.clock), ot: this.overtime ? 1 : 0, sc: this.score.slice(),
       cars: this.cars.map(c => [c.id, r(c.p.x), r(c.p.y), r(c.p.z), r(c.q.x), r(c.q.y), r(c.q.z), r(c.q.w), r(c.v.x), r(c.v.y), r(c.v.z),
-        Math.round(c.boost), (c.boosting ? 1 : 0) | (c.grounded ? 2 : 0) | (c.demoT > 0 ? 4 : 0) | (c.roll > 0 ? 8 : 0) | (c.finished ? 16 : 0),
+        Math.round(c.boost), (c.boosting ? 1 : 0) | (c.grounded ? 2 : 0) | (c.demoT > 0 ? 4 : 0) | (c.roll > 0 ? 8 : 0) | (c.finished ? 16 : 0) | (c.drift ? 32 | (c.drift.stage << 6) | (c.drift.dir > 0 ? 256 : 0) : 0),
         c.item, EFFECTS.map(e => Math.round(c.eff[e] * 10)), c.lap, c.place, c.goals]),
       ball: this.ball ? [r(this.ball.p.x), r(this.ball.p.y), r(this.ball.p.z), r(this.ball.v.x), r(this.ball.v.y), r(this.ball.v.z), r(this.ball.r)] : null,
       pr: this.projectiles.map(p => [p.id, p.type, r(p.p.x), r(p.p.y), r(p.p.z)]),

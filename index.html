@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Turbo Goal</title>
+<title>cookedRocketLeague</title>
 <meta name="claude:search" content="A 3D browser game that mixes car soccer with kart racing and power-ups like shells, bananas and lightning. Drive, boost, jump and flip to score goals in stadiums or race on tracks, alone, against computer players, or online with friends. Looks like an arcade sports racer with bright stadiums and scenic tracks.">
 <meta name="description" content="Car soccer and kart racing with power-ups. Play online with friends or against computer players, right in the browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2228%22 fill=%22%23ff7a1a%22/%3E%3Cpath d=%22M20 40h24l-4-12H24z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
@@ -19,7 +19,7 @@
 <section id="menu" class="screen">
   <div class="menu-wrap">
     <div class="menu-left">
-      <h1 class="logo">Turbo<span>Goal</span></h1>
+      <h1 class="logo">cooked<span>RocketLeague</span></h1>
       <p class="tag">Car soccer and kart racing with power-ups</p>
       <label class="field">Your name<input id="name" maxlength="14" autocomplete="off" spellcheck="false"></label>
       <div class="field">Vehicle
@@ -37,7 +37,7 @@
         <div class="join-row"><input id="code" maxlength="5" placeholder="Room code" autocomplete="off" spellcheck="false"><button id="btn-join" class="btn">Join</button></div>
       </div>
       <p id="menu-msg" class="msg"></p>
-      <div class="row-btns"><button id="btn-practice" class="btn">Practice</button><button id="btn-controls" class="btn">Controls</button></div>
+      <div class="row-btns"><button id="btn-practice" class="btn">Practice</button><button id="btn-controls" class="btn">Controls</button><label class="row gfx">Graphics <select id="menu-gfx"></select></label></div>
     </div>
     <div class="menu-right"><canvas id="preview"></canvas></div>
   </div>
@@ -88,6 +88,7 @@
     <h2>Paused</h2>
     <button id="btn-resume" class="btn primary">Resume</button>
     <label class="row"><input type="checkbox" id="opt-ballcam"> Ball cam (C)</label>
+    <label class="row">Graphics <select id="opt-gfx"></select></label>
     <label class="row">Volume <input type="range" id="opt-vol" min="0" max="1" step="0.05"></label>
     <button id="btn-pcontrols" class="btn">Controls</button>
     <button id="btn-tolobby" class="btn hidden">End match, back to setup</button>

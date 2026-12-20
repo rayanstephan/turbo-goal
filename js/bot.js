@@ -189,7 +189,7 @@ function raceBot(sim, c, out, dt, m, skill) {
     out.steer = clamp(ang * 2.6);
     out.throttle = skill === 0 ? 0.86 : 1;
     if (kmax > 0.02 && speed > 40) out.throttle = 0.4;
-    if (kmax > 0.016 && speed > 34 && Math.abs(ang) > 0.25 && skill > 0) out.drift = true;
+    if (kmax > 0.011 && speed > 26 && (Math.abs(ang) > 0.12 || m.drifting) && skill > 0) { out.drift = true; } m.drifting = out.drift;
     out.boost = m.straight && c.boost > (skill === 2 ? 10 : skill === 1 ? 30 : 70) && Math.abs(ang) < 0.2;
   } else airControl(c, out, null);
   // unstick

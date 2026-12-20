@@ -27,8 +27,8 @@ select option{background:#13224a}
 .menu-left{display:flex;flex-direction:column;gap:14px;justify-content:center}
 .menu-right{position:relative;display:flex;align-items:center}
 #preview{width:100%;height:min(78vh,640px);display:block}
-.logo{font-size:64px;line-height:1;margin:0;font-weight:900;letter-spacing:-1px;font-style:italic}
-.logo span{color:var(--orange);margin-left:8px}
+.logo{font-size:50px;line-height:1;margin:0;font-weight:900;letter-spacing:-1px;font-style:italic}
+.logo span{color:var(--orange);margin-left:2px}
 .tag{margin:0 0 8px;color:var(--mute);font-size:18px}
 .field{display:flex;flex-direction:column;gap:6px;font-weight:600;color:var(--mute);font-size:14px}
 .field input{font-size:18px;font-weight:600}
@@ -135,3 +135,5 @@ select option{background:#13224a}
 #controls .panel{max-height:94vh}
 .scroll{overflow:auto;max-height:60vh}
 .practice-note{background:rgba(255,122,26,.15);border:1px solid rgba(255,122,26,.4);border-radius:12px;padding:10px;color:var(--ink);font-size:14px}
+.row-btns .gfx{color:var(--mute);font-weight:600;font-size:14px}
+.row-btns .gfx select{padding:8px 10px}
